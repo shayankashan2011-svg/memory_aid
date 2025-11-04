@@ -296,4 +296,76 @@ For issues and questions:
 
 ---
 
+## ARM / Mobile / Meta Glasses Deployment (ARM-ready instructions)
+
+This project is now prepared to run on ARM-based devices (Linux aarch64, Android via Termux, Meta Glasses that run Linux) by using a FAISS-free fallback and multi-arch Docker build instructions.
+
+Summary of changes made for ARM compatibility:
+- The FAISS dependency (`faiss-cpu`) was removed from the default Python requirements to avoid pip failing when no prebuilt wheel exists for ARM.
+- `api/services/faiss_store.py` now tries to import FAISS and otherwise uses a NumPy-based brute-force fallback index. This makes the app runnable on low-power ARM devices at the cost of search performance for large datasets.
+
+Recommendations for production / higher-performance on ARM:
+- Install FAISS from conda-forge on supported ARM hosts, or build FAISS from source. See the FAISS docs: https://github.com/facebookresearch/faiss
+- Consider replacing FAISS with an alternative ANN library that has prebuilt ARM wheels (for example, `annoy`, `nmslib`, or `hnswlib`) if FAISS build is not feasible.
+
+Building multi-arch Docker images (recommended for Linux/ARM hosts):
+
+1. Enable QEMU and buildx on your host (only required if building for a different architecture than your host):
+
+```bash
+# Register binfmt for QEMU (requires docker >=20.10 and qemu-user-static)
+docker run --rm --privileged tonistiigi/binfmt:latest --install all
+
+# Create and use a buildx builder
+docker buildx create --use --name multiarch_builder
+docker buildx inspect --bootstrap
+```
+
+2. Build a multi-arch image (example: amd64 and arm64):
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 -t youruser/memoryaid:latest --push .
+```
+
+3. Run the image on an ARM host (or emulator) using the `--platform` flag:
+
+```bash
+docker run --platform linux/arm64 -p 3000:3000 -p 8000:8000 youruser/memoryaid:latest
+```
+
+Notes for installing FAISS on ARM if you need high-performance search:
+- Conda (recommended on Linux aarch64):
+
+```bash
+conda create -n memoryaid python=3.10
+conda activate memoryaid
+conda install -c conda-forge faiss-cpu
+pip install -r api/requirements.txt
+```
+
+- Building from source: follow FAISS build docs. This is CPU-and time-intensive and may need extra dependencies (cmake, swig, libopenblas).
+
+Running on Android / Termux (experimental):
+- You can run the Python backend on Android devices using Termux. Steps:
+   1. Install Termux and `pkg install python git clang`.
+   2. Clone the repo into Termux storage and install pip dependencies (many packages may not have ARM wheels; remove or replace them as needed).
+   3. Start the backend with `uvicorn main:app --port 8000 --host 0.0.0.0` and access the frontend separately (or build the frontend and serve it statically).
+
+Meta Glasses / embedded Linux devices:
+- If the device supports Docker/Podman, use the multi-arch image built above. If not, run the backend natively (install Python and dependencies). Use the NumPy fallback index unless FAISS is installed.
+
+Testing / Emulation (QEMU):
+- You can test container images locally via QEMU emulation using `docker buildx` (see steps above) or by running an ARM container image in QEMU.
+
+Performance tips for ARM / mobile:
+- Limit in-memory dataset sizes — the NumPy fallback is O(N) per query.
+- Reduce embedding dimension or use smaller embedding models (or quantized models) where possible.
+- Use hardware-friendly BLAS libraries (OpenBLAS) and enable vectorized math.
+- Offload heavy work (embedding generation) to a cloud endpoint if the device can't handle it.
+
+If you want, I can also:
+- Add an optional requirements file `api/requirements-arm.txt` that documents a recommended conda installation for FAISS on aarch64, or
+- Add an environment flag to force the NumPy fallback at startup.
+
+
 **Note**: This is a demo application. For production use, implement proper security measures, data encryption, and consider privacy implications of storing personal images and memories.
